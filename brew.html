@@ -365,6 +365,7 @@ img{max-width:100%}
     <div id="platformCalc" style="font-size:12.5px;font-weight:700;border-radius:10px;padding:10px 12px;background:var(--accent-soft);color:var(--text);margin-bottom:10px;line-height:1.6;">กรอกราคาเพื่อดูกำไรสุทธิหลังหัก GP</div>
   </div>
 
+  <div id="finalPriceLine" style="display:none;margin-top:16px;border-radius:12px;padding:10px 14px;background:var(--accent-soft);border:2px solid var(--accent);"></div>
   <button class="submit-btn" id="submitBtn" disabled>บันทึกออเดอร์</button>
   <div class="status-msg" id="addStatus"></div>
 </div>
@@ -7061,7 +7062,7 @@ img{max-width:100%}
     updateSubmitState();
   }
   // ราคาที่โชว์บนการ์ดเมนู: ช่องทางชิดลม (ค่าเริ่มต้น) = ราคากลาง − ส่วนลดกลุ่มชิดลม · Standard/อื่นๆ = ราคากลาง · เมนูราคา 0 ไม่ลด
-  // (โชว์อย่างเดียว — ราคาที่บันทึกยังเป็นราคากลาง + ส่วนลดในช่องส่วนลด เหมือนเดิม)
+  // (การ์ด = ราคาตามช่องทาง · ราคาสุดท้ายจริงของแก้วนี้ (รวมส่วนลด/นม/เมล็ดพิเศษ) ดูที่ refreshFinalPrice เหนือปุ่มบันทึก)
   function menuCardPrice(item) {
     const price = Number(item.price) || 0;
     if (orderType === 'customer' && orderMode === 'normal' && orderChannel === 'walk-in' && ownChannel === 'office' && price > 0) {
@@ -7070,6 +7071,43 @@ img{max-width:100%}
     }
     return item.price;
   }
+  // ราคาสุดท้ายที่ลูกค้าจ่ายสำหรับแก้วที่กำลังสร้าง — สูตรเดียวกับตอนบันทึก (insertRows.price) ทุกตัว ห้ามแยกสูตร
+  function refreshFinalPrice() {
+    const el = document.getElementById('finalPriceLine');
+    if (!el) return;
+    const isMaxCupEl = document.getElementById('isMaxCup');
+    if (!selectedMenu || orderMode !== 'normal' || orderChannel !== 'walk-in' || (isMaxCupEl && isMaxCupEl.checked)) { el.style.display = 'none'; return; }
+    const base = Number(selectedMenu.price) || 0;
+    const isFree = orderType !== 'customer';
+    const discountInput = Number(document.getElementById('discountAmount').value) || 0;
+    const discount = isFree ? 0 : Math.min(discountInput, base);
+    const milkName = (isMilkFlexible(selectedMenu) ? document.getElementById('milkSelect').value : '') || null;
+    const ncEl = document.getElementById('noCoffeeCheckbox');
+    const noCoffee = selectedMenu.coffeeFlexible && ncEl && ncEl.checked;
+    const blendPayload = selectedBeanIds.length >= 2 ? getBlendGramsPayload() : null;
+    const milkFull = milkSurchargeBrew(milkName);
+    const beanFull = noCoffee ? 0 : beanSurchargeForSelection(blendPayload);
+    let final, parts = [`ราคากลาง ${base}`];
+    if (orderType === 'reward') {
+      const full = base + milkFull + beanFull;
+      const charge = Math.max(0, full - REWARD_CAP_AMOUNT);
+      const ffEl = document.getElementById('rewardFullFree');
+      final = (ffEl && ffEl.checked && charge > 0) ? 0 : charge;
+      parts = [`มูลค่าแก้ว ${full}`, `แถมได้ ${REWARD_CAP_AMOUNT}`];
+    } else if (isFree) {
+      final = 0; parts = ['ไม่คิดเงิน'];
+    } else {
+      final = base - discount + milkFull + beanFull;
+      if (discount) parts.push(`− ส่วนลด ${discount}`);
+      if (milkFull) parts.push(`+ นม ${milkFull}`);
+      if (beanFull) parts.push(`+ เมล็ด ${beanFull}`);
+    }
+    el.style.display = 'block';
+    el.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;"><span style="font-size:12.5px;font-weight:700;color:var(--text);">ราคาสุดท้าย</span><span style="font-size:20px;font-weight:800;color:var(--accent-text);">${final}฿</span></div>`
+      + `<div style="font-size:11px;color:var(--muted);margin-top:2px;">${parts.join(' ')}</div>`
+      + (blendPayload && blendPayload.incomplete ? `<div style="font-size:11px;color:var(--bad);margin-top:2px;">ใส่กรัมเมล็ดให้ครบก่อน ราคาเมล็ดยังไม่รวม</div>` : '');
+  }
+  ['click', 'change', 'input'].forEach(evt => document.getElementById('screen-add').addEventListener(evt, () => setTimeout(refreshFinalPrice, 0)));
   function refreshMenuCardPrices() {
     document.querySelectorAll('#menuGrid .menu-card').forEach(card => {
       const it = MENU.find(m => m.name === card.dataset.menuName);
@@ -7095,7 +7133,7 @@ img{max-width:100%}
   document.getElementById('orderTypeRow').addEventListener('click', () => {
     if (orderType !== 'customer' && orderChannel !== 'walk-in') setOrderChannel('walk-in');
     if (orderType !== 'customer' && autoDiscountOn) { document.getElementById('discountAmount').value = ''; autoDiscountOn = false; }
-    if (orderType === 'customer' && ownChannel === null) chooseOwnChannel('office'); else renderChannelRow();
+    if (orderType === 'customer' && orderChannel === 'walk-in') chooseOwnChannel(ownChannel || 'office'); else renderChannelRow(); // กลับเป็นลูกค้า = เติมส่วนลดชิดลมกลับให้ (ไม่ทับส่วนลดที่พิมพ์เอง)
     refreshMenuCardPrices();
   });
 
@@ -7217,6 +7255,7 @@ img{max-width:100%}
   }
 
   function updateSubmitState() {
+    refreshFinalPrice();
     // ออเดอร์กลุ่ม + ค่าส่งที่ร้านออก: โชว์เมื่อเป็นออเดอร์ลูกค้าปกติของช่องทางขายเอง (ชิดลม/Standard) ที่เลือกช่องทางแล้ว
     const groupVisible = orderType === 'customer' && orderMode === 'normal' && orderChannel === 'walk-in' && !!ownChannel;
     const gb = document.getElementById('groupOrderBlock'); if (gb) gb.style.display = groupVisible ? 'block' : 'none';
